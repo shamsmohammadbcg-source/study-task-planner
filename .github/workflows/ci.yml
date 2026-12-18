@@ -23,9 +23,28 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
       - name: Build and test application
         shell: bash
-        run: mvn -B clean verify 2>&1 | tee build.log
+        run: |
+          set -o pipefail
+          mvn -B -Dstyle.color=never clean verify 2>&1 | tee build.log
+
+      - name: Analyze pipeline logs
+        if: ${{ always() && !cancelled() && hashFiles('build.log') != '' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          python tools/pipeline_analyzer.py build.log | tee diagnostic-report.txt
+
+          echo "## Pipeline Diagnostic Report" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          cat diagnostic-report.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build logs
         if: always()
@@ -41,5 +60,14 @@ jobs:
         with:
           name: test-reports
           path: target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: pipeline-diagnostics
+          path: diagnostic-report.txt
           if-no-files-found: warn
           retention-days: 7

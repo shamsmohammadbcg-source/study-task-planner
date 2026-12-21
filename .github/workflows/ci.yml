@@ -1,0 +1,105 @@
+name: Study Task Planner CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v6
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test Python diagnostic tool
+        run: python -m unittest discover -s tools/tests -v
+
+      - name: Build and test application
+        shell: bash
+        run: |
+          set -o pipefail
+          mvn -B -Dstyle.color=never clean verify 2>&1 | tee build.log
+
+      - name: Analyze pipeline logs
+        if: ${{ always() && !cancelled() && hashFiles('build.log') != '' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          python tools/pipeline_analyzer.py build.log | tee diagnostic-report.txt
+
+          echo "## Pipeline Diagnostic Report" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          cat diagnostic-report.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-logs
+          path: build.log
+          retention-days: 7
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-reports
+          path: target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: pipeline-diagnostics
+          path: diagnostic-report.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Build Docker image
+        run: |
+          docker build -t study-task-planner:$GITHUB_SHA .
+          docker image ls study-task-planner
+
+      - name: Smoke test Docker container
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          trap 'docker logs study-task-planner-ci || true; docker rm -f study-task-planner-ci || true' EXIT
+
+          docker run -d \
+            --name study-task-planner-ci \
+            -p 127.0.0.1:8080:8080 \
+            -e SERVER_PORT=8080 \
+            study-task-planner:$GITHUB_SHA
+
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 3 \
+              http://127.0.0.1:8080/ > /dev/null; then
+              echo "Container smoke test PASSED"
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Container smoke test FAILED"
+          exit 1

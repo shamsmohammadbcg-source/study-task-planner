@@ -1,15 +1,12 @@
 package com.studyplanner;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.studyplanner.repo.TaskRepository;
 import com.studyplanner.web.CreateTaskRequest;
 import com.studyplanner.web.UpdateTaskRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardOpenOption;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,19 +25,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - Prove endpoints work
  * - Supports portfolio evaluation (testing & correctness)
  */
-@SpringBootTest
+@SpringBootTest(properties = {
+        "spring.datasource.url=${TEST_DB_URL}",
+        "spring.datasource.username=${TEST_DB_USER}",
+        "spring.datasource.password=${TEST_DB_PASSWORD}"
+})
 @AutoConfigureMockMvc
 class TaskApiIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
+    @Autowired TaskRepository repository;
 
     @BeforeEach
-    void resetStorage() throws Exception {
-        // Ensure clean slate for each test run
-        Path p = Paths.get("data", "tasks.json");
-        Files.createDirectories(p.getParent());
-        Files.writeString(p, "[]", StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+    void resetStorage() {
+        // Only use a dedicated disposable test database.
+        repository.deleteAll();
     }
 
     @Test
@@ -60,7 +60,8 @@ class TaskApiIntegrationTest {
 
         mvc.perform(get("/api/tasks"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", is(not(empty()))));
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].title", is("Test task")));
     }
 
     @Test
@@ -90,6 +91,10 @@ class TaskApiIntegrationTest {
                 .content(mapper.writeValueAsString(update)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.done", is(true)));
+
+        mvc.perform(get("/api/tasks"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].done", is(true)));
     }
 
     @Test
@@ -109,5 +114,9 @@ class TaskApiIntegrationTest {
 
         mvc.perform(delete("/api/tasks/" + id))
                 .andExpect(status().isNoContent());
+
+        mvc.perform(get("/api/tasks"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
     }
 }

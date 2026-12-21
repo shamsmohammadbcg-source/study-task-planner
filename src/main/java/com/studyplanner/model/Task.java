@@ -1,5 +1,11 @@
 package com.studyplanner.model;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 
@@ -8,11 +14,16 @@ import jakarta.validation.constraints.Pattern;
  *
  * NOTE: To keep the project simple, dueDate is stored as a string in YYYY-MM-DD format.
  */
+@Entity
+@Table(name = "tasks")
 public class Task {
 
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private long id;
 
     @NotBlank(message = "Title must not be blank")
+    @Column(nullable = false, columnDefinition = "text")
     private String title;
 
     /**
@@ -20,14 +31,17 @@ public class Task {
      * This is stored as a string to avoid extra date configuration.
      */
     @Pattern(regexp = "^\\d{4}-\\d{2}-\\d{2}$", message = "dueDate must be in YYYY-MM-DD format")
+    @Column(name = "due_date", length = 10)
     private String dueDate;
 
     /**
      * Priority values (MVP): Low, Medium, High.
      */
     @Pattern(regexp = "^(Low|Medium|High)$", message = "priority must be Low, Medium, or High")
+    @Column(length = 6)
     private String priority;
 
+    @Column(nullable = false)
     private boolean done;
 
     public Task() {}

@@ -3,18 +3,14 @@ package com.studyplanner.service;
 import com.studyplanner.model.Task;
 import com.studyplanner.repo.TaskRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Business logic for managing tasks.
- *
- * Responsibilities:
- * - Assign IDs on creation
- * - Update/delete tasks
- * - Persist changes via repository
+ * Task business logic backed by PostgreSQL.
  */
 @Service
 public class TaskService {
@@ -25,47 +21,38 @@ public class TaskService {
         this.repository = repository;
     }
 
+    @Transactional(readOnly = true)
     public List<Task> getAll() {
-        // Sort by dueDate then priority, just to keep the UI stable and nicer.
         List<Task> tasks = repository.findAll();
         tasks.sort(Comparator
                 .comparing(Task::getDueDate, Comparator.nullsLast(String::compareTo))
                 .thenComparing(Task::getPriority, Comparator.nullsLast(String::compareTo))
-                .thenComparingLong(Task::getId)
-        );
+                .thenComparingLong(Task::getId));
         return tasks;
     }
 
+    @Transactional
     public Task create(String title, String dueDate, String priority) {
-        List<Task> tasks = repository.findAll();
-        long nextId = tasks.stream().map(Task::getId).max(Long::compareTo).orElse(0L) + 1;
-
-        Task task = new Task(nextId, title, dueDate, priority, false);
-        tasks.add(task);
-        repository.saveAll(tasks);
-        return task;
+        // PostgreSQL assigns the ID instead of the service calculating it.
+        return repository.save(new Task(0L, title, dueDate, priority, false));
     }
 
+    @Transactional
     public Optional<Task> update(long id, Task updated) {
-        List<Task> tasks = repository.findAll();
-
-        for (int i = 0; i < tasks.size(); i++) {
-            if (tasks.get(i).getId() == id) {
-                updated.setId(id);
-                tasks.set(i, updated);
-                repository.saveAll(tasks);
-                return Optional.of(updated);
-            }
-        }
-        return Optional.empty();
+        return repository.findById(id).map(existing -> {
+            existing.setTitle(updated.getTitle());
+            existing.setDueDate(updated.getDueDate());
+            existing.setPriority(updated.getPriority());
+            existing.setDone(updated.isDone());
+            return existing;
+        });
     }
 
+    @Transactional
     public boolean delete(long id) {
-        List<Task> tasks = repository.findAll();
-        boolean removed = tasks.removeIf(t -> t.getId() == id);
-        if (removed) {
-            repository.saveAll(tasks);
-        }
-        return removed;
+        return repository.findById(id).map(task -> {
+            repository.delete(task);
+            return true;
+        }).orElse(false);
     }
 }

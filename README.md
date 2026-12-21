@@ -3,10 +3,10 @@
 ![Java](https://img.shields.io/badge/Java-17-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.x-brightgreen)
 ![Maven](https://img.shields.io/badge/Maven-3.9+-blue)
-![Build](https://img.shields.io/badge/Build-Passing-success)
+[![CI](https://github.com/shamsmohammadbcg-source/study-task-planner/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/shamsmohammadbcg-source/study-task-planner/actions/workflows/ci.yml)
 
 A small web application to **create, prioritize, and complete study tasks**.
-It was built as a portfolio project for the IU course **Project Java and Web Development (DLBCSPJWD01)**.
+Originally built as a portfolio project for the IU course **Project Java and Web Development (DLBCSPJWD01)**, this application is being extended as an AWS DevOps and developer experience project.
 
 ## Features (MVP)
 - View all tasks (loaded from the backend on page load)
@@ -23,8 +23,9 @@ It was built as a portfolio project for the IU course **Project Java and Web Dev
 - **Backend:** Java 17 + Spring Boot (REST API)
 - **Frontend:** HTML + CSS + Vanilla JavaScript (Fetch API)
 - **Data exchange format:** JSON
-- **Persistence:** file-based JSON storage on the server (`data/tasks.json`)
-- **Tests:** Spring Boot integration tests (MockMvc)
+- **Persistence:** PostgreSQL 16, Spring Data JPA and Flyway schema migrations
+- **Tests:** Spring Boot integration tests (MockMvc) against PostgreSQL; Python unit tests and container smoke/persistence checks
+- **DevOps:** GitHub Actions, Maven dependency caching, Python pipeline diagnostics, Docker and Docker Compose
 
 ## Project structure (important folders)
 ```
@@ -33,68 +34,89 @@ study-task-planner/
 │  ├─ model/        # Domain model (Task)
 │  ├─ web/          # REST controller + request DTOs + exception handler
 │  ├─ service/      # Business logic
-│  └─ repo/         # JSON file persistence (data/tasks.json)
+│  └─ repo/         # Spring Data JPA repository
 ├─ src/main/resources/
 │  ├─ static/       # Frontend: index.html, styles.css, app.js
+│  ├─ db/migration/ # Flyway SQL migrations
 │  └─ application.properties
 ├─ src/test/java/   # Integration tests (MockMvc)
-└─ data/tasks.json  # Storage file (created automatically if missing)
+├─ tools/           # Pipeline diagnostics and persistence smoke test
+├─ compose.yaml     # Local PostgreSQL and optional app/test containers
+└─ .github/workflows/ci.yml
 ```
 
 ## Requirements
-- **Java 17 (JDK 17)**
-- **Maven 3.9+**
 
-Check:
+- Java 17 and Maven 3.9+
+- Docker Engine and Docker Compose v2 for the local database
+
+## Run the application locally
+
+Start the local development database:
+
 ```bash
-java -version
-mvn -v
+docker compose up -d --wait db
 ```
 
-## Run the application (local)
-From the project root:
+Configure the connection before starting Spring Boot (Bash example):
+
 ```bash
+export DB_URL=jdbc:postgresql://127.0.0.1:5432/studyplanner
+export DB_USER=studyplanner
+export DB_PASSWORD=local_dev_password
 mvn spring-boot:run
 ```
 
-Open in your browser:
-```text
-http://localhost:8080
-```
+For PowerShell, use `$env:DB_URL = "jdbc:postgresql://127.0.0.1:5432/studyplanner"`,
+`$env:DB_USER = "studyplanner"` and `$env:DB_PASSWORD = "local_dev_password"`.
 
-> The frontend is served by Spring Boot from `src/main/resources/static`.
+Open http://localhost:8080. The frontend is served by Spring Boot.
+Flyway applies the database schema automatically; Hibernate validates it.
 
-### Change the port (optional)
-Default is `8080`. You can change it in:
-`src/main/resources/application.properties` (key: `server.port`).
+These example credentials are for local development only. If you set a different
+password in Compose, use the same value in the application. Do not commit or
+reuse real cloud credentials.
 
-## Run tests
+## Run tests and build a JAR
+
+Start the isolated test database on port 5433:
+
 ```bash
-mvn test
+docker compose --profile test up -d --wait test-db
+export TEST_DB_URL=jdbc:postgresql://127.0.0.1:5433/studyplanner_test
+export TEST_DB_USER=studyplanner_test
+export TEST_DB_PASSWORD=local_test_password
+mvn clean verify
+python -m unittest discover -s tools/tests -v
 ```
 
-What the tests do:
-- Reset `data/tasks.json` before each test
-- Verify the REST endpoints work:
-  - create (POST)
-  - list (GET)
-  - update (PUT)
-  - delete (DELETE)
+In PowerShell, set the three `TEST_DB_*` environment variables with
+`$env:NAME = "value"` instead of `export`.
 
-## Build a runnable JAR (optional)
+The three Java integration tests clear the task table before each test.
+**Never point `TEST_DB_*` at a production or personal database.**
+
+## Run the containerized application
+
+After `mvn clean verify` has produced the executable JAR:
+
 ```bash
-mvn clean package
+docker compose --profile app up -d --build app
 ```
 
-Run the generated JAR:
-```bash
-java -jar target/study-task-planner-0.0.1-SNAPSHOT.jar
-```
+Open http://localhost:8080. Stop any previously started local Java process
+first so port 8080 is free. The local database uses a named Docker volume.
 
-Then open:
-```text
-http://localhost:8080
-```
+## CI and developer tooling
+
+The workflow uses a fresh PostgreSQL service container, runs Python unit tests
+and Java integration tests, generates the Maven diagnostic report, builds the
+Docker image and checks the application's HTTP endpoint. The persistence check
+creates a task through the API, recreates the app container, confirms that
+the task still exists in PostgreSQL, and deletes the test task.
+
+See [CI reliability experiment](docs/ci-reliability.md) for the documented
+compilation failure and recovery.
 
 ## REST API documentation
 
@@ -158,13 +180,17 @@ If validation fails, the backend returns HTTP 400 with a JSON body like:
 ```
 
 ## Server-side persistence
-Tasks are stored in:
-- `data/tasks.json`
 
-Notes:
-- The file is created automatically if it does not exist.
-- The backend writes via a temporary file and then replaces the original file (safer write).
-- To reset all tasks, stop the server and delete `data/tasks.json` (it will be recreated).
+Tasks are stored in the PostgreSQL `tasks` table. PostgreSQL generates task IDs;
+Flyway records and applies versioned schema migrations under `db/migration`.
+
+Application container replacement does not delete database records. For local
+development, Docker Compose stores the development database in a named volume.
+`docker compose down` stops and removes containers but retains that volume.
+Do not use `docker compose down -v` unless you intend to delete local data.
+
+The previous JSON file is not imported automatically. Back up `data/tasks.json`
+before switching storage if it contains data that you want to retain.
 
 ## Responsive UI
 The UI layout adapts to smaller screens via CSS (mobile-friendly spacing and stacking).
@@ -174,9 +200,9 @@ You can preview mobile view in Chrome DevTools (device toolbar).
 **Port 8080 already in use**
 - Stop the other program using port 8080, or change `server.port` in `application.properties`.
 
-**`data/tasks.json` cannot be written**
-- Make sure the app has write permissions in the project directory.
-- Try deleting the `data/` folder and restart (it will be recreated).
+**Database connection or migration fails**
+- Verify PostgreSQL is healthy and `DB_URL`, `DB_USER` and `DB_PASSWORD` match the intended database.
+- Review the application logs for connection and Flyway errors.
 
 **App loads but buttons don’t work**
 - Check browser DevTools Console for errors.

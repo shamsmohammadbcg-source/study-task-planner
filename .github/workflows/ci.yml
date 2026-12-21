@@ -12,6 +12,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: studyplanner_ci
+          POSTGRES_USER: studyplanner_ci
+          POSTGRES_PASSWORD: ci_only_password
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U studyplanner_ci -d studyplanner_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - "5432:5432"
+
     steps:
       - name: Checkout source code
         uses: actions/checkout@v6
@@ -27,10 +42,15 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+
       - name: Test Python diagnostic tool
         run: python -m unittest discover -s tools/tests -v
 
       - name: Build and test application
+        env:
+          TEST_DB_URL: jdbc:postgresql://127.0.0.1:5432/studyplanner_ci
+          TEST_DB_USER: studyplanner_ci
+          TEST_DB_PASSWORD: ci_only_password
         shell: bash
         run: |
           set -o pipefail
@@ -73,33 +93,16 @@ jobs:
           path: diagnostic-report.txt
           if-no-files-found: warn
           retention-days: 7
+
       - name: Build Docker image
         run: |
           docker build -t study-task-planner:$GITHUB_SHA .
           docker image ls study-task-planner
 
-      - name: Smoke test Docker container
+      - name: Smoke test Docker container and PostgreSQL persistence
         shell: bash
-        run: |
-          set -euo pipefail
-
-          trap 'docker logs study-task-planner-ci || true; docker rm -f study-task-planner-ci || true' EXIT
-
-          docker run -d \
-            --name study-task-planner-ci \
-            -p 127.0.0.1:8080:8080 \
-            -e SERVER_PORT=8080 \
-            study-task-planner:$GITHUB_SHA
-
-          for attempt in {1..30}; do
-            if curl -fsS --max-time 3 \
-              http://127.0.0.1:8080/ > /dev/null; then
-              echo "Container smoke test PASSED"
-              exit 0
-            fi
-
-            sleep 2
-          done
-
-          echo "Container smoke test FAILED"
-          exit 1
+        env:
+          DB_URL: jdbc:postgresql://127.0.0.1:5432/studyplanner_ci
+          DB_USER: studyplanner_ci
+          DB_PASSWORD: ci_only_password
+        run: bash tools/test_container_persistence.sh "study-task-planner:$GITHUB_SHA"

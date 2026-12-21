@@ -73,3 +73,33 @@ jobs:
           path: diagnostic-report.txt
           if-no-files-found: warn
           retention-days: 7
+      - name: Build Docker image
+        run: |
+          docker build -t study-task-planner:$GITHUB_SHA .
+          docker image ls study-task-planner
+
+      - name: Smoke test Docker container
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          trap 'docker logs study-task-planner-ci || true; docker rm -f study-task-planner-ci || true' EXIT
+
+          docker run -d \
+            --name study-task-planner-ci \
+            -p 127.0.0.1:8080:8080 \
+            -e SERVER_PORT=8080 \
+            study-task-planner:$GITHUB_SHA
+
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 3 \
+              http://127.0.0.1:8080/ > /dev/null; then
+              echo "Container smoke test PASSED"
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Container smoke test FAILED"
+          exit 1

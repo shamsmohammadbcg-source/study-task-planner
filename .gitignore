@@ -17,3 +17,12 @@ target/
 # If you want to keep sample data in git, comment this out.
 data/tasks.json
 data/tasks.tmp.json
+
+# Local environment variables (never commit real credentials).
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
